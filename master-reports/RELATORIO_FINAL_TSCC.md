@@ -55,9 +55,8 @@ pdf-engine: xelatex
 
 # Sumário Executivo
 
-O time TSCC desenvolveu, entre fevereiro e outubro de 2026, uma plataforma de co-simulação que acopla agentes PADE, o simulador de rede OMNeT++ e o orquestrador Mosaik, executados em três containers Docker e sincronizados em *lock-step* via ZeroMQ. O objetivo é substituir a hipótese de comunicação ideal entre agentes por uma rede com latência, jitter, perda, filas finitas e posição geográfica.
-
-O ponto de partida era um bloqueio de infraestrutura onde o container do OMNeT++ não iniciava. Hoje a plataforma suporta topologias escaláveis até centenas de agentes, tecnologias de enlace atribuíveis por enlace ou por agente, telemetria de alta resolução e dashboards automáticos, tudo configurável por uma interface web ou pelo terminal.
+O time TSCC desenvolveu, entre fevereiro e outubro de 2026, a plataforma IRIS, um software de co-simulação que acopla agentes PADE, o simulador de rede OMNeT++ e o orquestrador Mosaik, executados em três containers Docker e sincronizados em *lock-step* via ZeroMQ. O objetivo é substituir a hipótese de comunicação ideal entre agentes por uma rede com latência, jitter, roteamento multi-salto, perda, filas finitas e posição geográfica.
+O ponto de partida era um bloqueio de infraestrutura onde o container do OMNeT++ não iniciava. Hoje a plataforma suporta topologias escaláveis até centenas de agentes, tecnologias de enlace atribuíveis por enlace ou por agente, telemetria de alta resolução e dashboards automáticos, tudo configurável por uma interface web (streamlit) ou pelo terminal.
 
 # Introdução
 
@@ -69,7 +68,7 @@ No projeto OpenTES, o TSCC é responsável pela simulação de comunicação e c
 
 ## Motivação
 
-Em simulações de sistemas multiagentes é comum assumir mensagens instantâneas e sem perdas. Isso impede avaliar a robustez de uma estratégia sob infraestrutura real. A motivação do time foi tornar a rede uma variável experimenta onde pesquisador escolhe topologia, tecnologia de enlace e escala, e observa o efeito sobre o tráfego dos agentes. Há também uma motivação de engenharia, conectar ferramentas heterogêneas de forma reprodutível e operável por terceiros, o que levou à conteinerização e às interfaces de configuração.
+Em simulações de sistemas multiagentes é comum assumir mensagens instantâneas e sem perdas, no entanto, isso impede avaliar a robustez de uma estratégia sob infraestrutura real. A motivação do time foi tornar a rede uma variável experimental em que o pesquisador escolhe topologia, tecnologia de enlace e escala, e observa o efeito sobre o tráfego dos agentes. Há também uma motivação de engenharia: a necessidade de conectar ferramentas heterogêneas de forma reprodutível e operável por terceiros, o que levou à conteinerização e às interfaces de configuração.
 
 ## Justificativa
 
@@ -84,7 +83,7 @@ Construir e documentar uma plataforma de co-simulação PADE + OMNeT++ + Mosaik 
 ### Objetivos específicos
 
 1. Integrar PADE, Mosaik e OMNeT++ em containers separados, com sincronismo determinístico.
-2. Modelar latência, jitter, perda de pacotes, congestionamento e efeito de distância, com perfis de tecnologia.
+2. Modelar latência, jitter, perda de pacotes, congestionamento, roteamento multi-salto e efeito de distância, com perfis de tecnologia.
 3. Suportar múltiplas topologias com escalabilidade dinâmica.
 4. Prover telemetria e dashboards que permitam comparar tecnologias e topologias.
 5. Facilitar o uso e a reprodução.
@@ -146,17 +145,19 @@ A Figura 1 apresenta a arquitetura. Os agentes PADE enviam mensagens com `send()
 \caption{Arquitetura da co-simulação: três containers integrados via namespace de rede compartilhado (\texttt{service:pade}), configurados por variáveis de ambiente (\texttt{TOPOLOGY}, \texttt{NUM\_PERIFERICOS}, \texttt{TIPOS\_REDE}, \texttt{RANDOM\_SEED}) definidas pela interface web ou pelo CLI.}
 \end{figure}
 
-O `MosaikBridge.cc` mantém um socket ZeroMQ `REP` bloqueante. A cada passo, o `omnet_wrapper.py` envia as entradas, o OMNeT++ avança um tick (`scheduleAt(simTime()+timeResolution)`) e responde com as saídas, o passo atual e a telemetria. Como cada lado espera a resposta do outro, o sincronismo é garantido por construção. Os containers `omnet_sim` e `mosaik_master` compartilham o namespace de rede do container `pade` (`network_mode: "service:pade"`), comunicando-se via loopback (`127.0.0.1`), o que assegura compatibilidade tanto em ambientes Docker locais quanto em ambientes em nuvem como o GitHub Codespaces. O `scenario.py` lê `TOPOLOGY`, `NUM_PERIFERICOS`, `TIPOS_REDE` e `RANDOM_SEED`, sorteia as posições em uma área de 1000 × 1000 m (ou em círculo de raio 350 m no anel), persiste `posicoes.json`, `links.json` e `config.json`, gera o `DynamicNetwork.ned` e cria as entidades no Mosaik.
+O `MosaikBridge.cc` mantém um socket ZeroMQ `REP` bloqueante. A cada passo, o `omnet_wrapper.py` envia as entradas, o OMNeT++ avança um tick (`scheduleAt(simTime()+timeResolution)`) e responde com as saídas, o passo atual e a telemetria. Como cada lado espera a resposta do outro, o sincronismo é garantido por construção. Os containers `omnet_sim` e `mosaik_master` compartilham o namespace de rede do container `pade` (`network_mode: "service:pade"`), comunicando-se via loopback (`127.0.0.1`), o que assegura compatibilidade tanto em ambientes Docker locais quanto em ambientes em nuvem como o GitHub Codespaces. O `scenario.py` lê `TOPOLOGY`, `NUM_PERIFERICOS`, `TIPOS_REDE` e `RANDOM_SEED`, sorteia as posições em uma área de 1000 × 1000 m (ou em círculo de raio 350 m no anel, ou ainda segundo a hierarquia nas topologias árvore e híbrida), persiste `posicoes.json`, `links.json` e `config.json`, gera o `DynamicNetwork.ned` e cria as entidades no Mosaik.
 
 ## Topologias e perfis de enlace
 
 | Topologia | Agentes | Enlaces | Comportamento dos agentes |
 |---|---|---|---|
 | Estrela | 1 central + N periféricos | N | Central faz *broadcast*; periféricos respondem ao central |
-| Malha completa | N *peers* (`NUM_PERIFERICOS`) | $N(N-1)/2$ | Todos enviam a todos a cada passo |
 | Anel | N *peers* (`NUM_PERIFERICOS`) | N (ciclo fechado) | Cada agente envia aos dois vizinhos |
+| Árvore radial | Raiz + níveis definidos por `ARVORE_FANOUT` (padrão `3,2,4`: 34 nós) | Um por nó filho | Cada nó troca mensagens com pai e filhos; telemetria multi-salto até a raiz |
+| Híbrida em camadas | CCO + `SUBESTACOES` × (1 + `CONCENTRADORES` × (1 + `MEDIDORES_CLUSTER`)) (padrão 3, 3, 5: 58 nós) | Anel de fibra, estrelas celulares e malha parcial RF Mesh | Heartbeat aos vizinhos diretos e telemetria multi-salto até o CCO |
 
 Table: Topologias suportadas pela plataforma.
+As topologias árvore e híbrida operam em nível hierárquico, comportamento típico de sistemas de distribuição e medição avançada. Na topologia árvore, a raiz se liga às subestações por fibra óptica, as subestações se ligam aos concentrados por enlace celular, e por fim, os concentradores se ligam aos medidores por PLC. Enquanto na topologia híbrida, o centro de controle se liga às subestações por uma anel de fibra, e cada subestação opera seus concentradores em uma representação estrela, enquanto os medidos de cada concentrador operam em uma representação de malha parcial, calculada por meio da vizinhança, em um raio de 60 metros.
 
 | Perfil | Banda | Atraso | PER (canal) |
 |---|---|---|---|
@@ -167,10 +168,19 @@ Table: Topologias suportadas pela plataforma.
 | 2G | 250 kbps | exponential(200 ms) | 15% |
 
 Table: Perfis de enlace definidos em `Profiles.ned`. Os tipos são atribuídos ciclicamente aos enlaces ou, na interface, por agente.
+| Perfil | Banda | Atraso | PER (canal) | Uso |
+|---|---|---|---|---|
+| Fibra (`Fibra`) | 1 Gbps | 0,05 ms | 0 | Backbone entre subestações e CCO |
+| Celular 5G (`Celular5G`) | 200 Mbps | 10 ms | 0,1% | Backhaul subestação → concentrador |
+| Celular 4G (`Celular4G`) | 50 Mbps | 50 ms | 0,5% | Idem |
+| Celular 3G (`Celular3G`) | 2 Mbps | 150 ms | 1% | Idem |
+| Celular 2G (`Celular2G`) | 100 kbps | 500 ms | 2% | Idem |
+| RF Mesh (`RFMesh`) | 150 kbps | 20 ms | 3% | Malha parcial entre medidores (Wi-SUN / IEEE 802.15.4g) |
+| PLC (`PLC`) | 100 kbps | 30 ms | 2% | Último trecho concentrador → medidor na árvore |
 
 ## Modelo de rede implementado no nó
 
-O módulo `AgentNode.cc` implementa: (i) fila de transmissão por porta, limitada a 5 pacotes, com descarte do excedente; (ii) descarte no receptor tanto por erro de bit nativo do canal, regido pelo PER, quanto por atenuação espacial dependente de distância e tamanho; (iii) atraso adicional por distância e ruído de jitter sobre o atraso-base em canais `cDatarateChannel` e `cDelayChannel`; e (iv) telemetria por pacote, exportada em strings multiplexadas com `|||`. Em notação simplificada, com $d$ em metros e $S$ em bytes:
+O módulo `AgentNode.cc` implementa: (i) fila de transmissão por porta, limitada a 5 pacotes, com descarte do excedente; (ii) descarte no receptor tanto por erro de bit nativo do canal, regido pelo PER, quanto por atenuação espacial dependente de distância e tamanho; (iii) atraso adicional por distância e ruído de jitter sobre o atraso-base em canais `cDatarateChannel` e `cDelayChannel`; e (iv) roteamento estático por caminho mínimo, buscando em largura em número de saltos, com encaminhamento multi-salto e contador de pacotes passados `packets_forwarded`; e (v) telemetria por pacote, exportada em strings multiplexadas com `|||`. Em notação simplificada, com $d$ em metros e $S$ em bytes:
 
 $$
 P_{\text{drop,dist}} = \min\!\left(0{,}99;\ \frac{d}{100}\,0{,}015\,\max\!\left(1;\frac{S}{15000}\right)\right),
@@ -178,12 +188,42 @@ P_{\text{drop,dist}} = \min\!\left(0{,}99;\ \frac{d}{100}\,0{,}015\,\max\!\left(
 L = d_{\text{canal}} + \frac{8S}{R} + 5\times10^{-5}\,d + \eta
 $$
 
-em que $R$ é a taxa do canal, $d_{\text{canal}}$ o atraso do perfil NED e $\eta$ um ruído de até 25% do atraso-base (aplicado quando este excede 1,5 ms). As métricas reportadas são latência fim a fim, jitter (diferença absoluta entre latências consecutivas por origem), razão de entrega $\text{PDR}=\text{recebidos}/\text{enviados}$ e tamanho de payload.
+em que $R$ é a taxa do canal, $d_{\text{canal}}$ o atraso do perfil NED e $\eta$ um ruído de até 25% do atraso-base (aplicado quando este excede 1,5 ms). As métricas reportadas são latência fim a fim, jitter (diferença absoluta entre latências consecutivas por origem), razão de entrega $\text{PDR}=\text{recebidos}/\text{enviados}$, tamanho de payload e a **entrega por salto** é calculada como $(\text{rec}+\text{fwd})/(\text{rec}+\text{fwd}+\text{drop})$, uma vez que um pacote encaminhado também foi entregue ao nó intermediário, em consequência do contador de pacotes ser cumulativo por nó, e as tabelas se consolidarem no valor final de cada nó.
 
-# Resultados e Discussão
+# Visão geral da plataforma IRIS
+\begin{figure}[H]
+\centering
+\small
+\begin{verbatim}
+  menu-streamlit.py  /  menu.py
+          | variáveis de ambiente (TOPOLOGY, TIPOS_REDE, ...)
+          v
+  docker compose up --build
+          |
+   +------+---------------+----------------------+
+   v                      v                      v
+ pade                 omnet_sim             mosaik_master
+ pade_<topologia>.py  AgentNode.cc          scenario.py
+ (agentes FIPA-ACL)   MosaikBridge.cc       omnet_wrapper.py
+                      Profiles.ned          collector.py
+   |                      |                      |
+   +---- val_out / val_in via Mosaik <-> ZMQ ----+
+                          |
+   results.csv  posicoes.json  links.json  config.json
+                          |
+             plot_results_<topologia>.py
+                          |
+        grafico_trafego_*.svg  -->  aba Resultados
+\end{verbatim}
+\caption{Fluxo do software, da configuração do experimento à geração dos gráficos.}
+\end{figure}
+
+A plataforma opera em 3 camadas, que trocam dados entre si.
+1. **Interface Streamlit:** organizada em duas abas, **configuração** e **resultados**, inicia a co-simulação de maneira dinâmica ao usuário.
+2. **Agentes PADE:** trabalha ao espelhar em agentes, para cada topologia dentro da plataforma IRIS, um script para construir a vizinhança.
+3. **Rede de comunicação e orquestrador da co-simulação:** OMNeT++ simula a física da rede e o MOsaik trabalha com o tempo simulado e a coleta dos resultados.
 
 ## Evolução do desenvolvimento
-
 | Período | Marco principal |
 |---|---|
 | Fev.–mar. | Containers separados Mosaik e OMNeT++; correção de conflito de portas; co-simulação via ZeroMQ (`results.csv` com `data_out` 0 a 9); medição de latência e teste de escalabilidade |
@@ -193,59 +233,28 @@ em que $R$ é a taxa do canal, $d_{\text{canal}}$ o atraso do perfil NED e $\eta
 | Jul. | Revisão bibliográfica; nós independentes com filas e rajadas (*bursts*); roteamento pelo campo `receivers`; 50+ agentes via variável de ambiente; perfis 4G/5G/2G |
 | Ago. | Posicionamento geográfico e atraso/descarte por distância; dashboards refatorados; topologias malha e anel; menu e interface Streamlit |
 | Set.–out. | Anel escalável; ícones SVG, tecnologia por agente, aba de resultados; consolidação do orquestrador `scenario.py`, rede compartilhada no Docker e suíte de validação automatizada (`pytest`) |
+| Out.–nov. | Topologias árvore radial e híbrida em camadas; canais Fibra, Celular 2G a 5G, RF Mesh e PLC; roteamento estático multi-salto e telemetria ao nó central; atribuição de latência pelo último salto e correção dos contadores nos dashboards; propagação própria para meios guiados; saída dos gráficos em SVG, com cinco gráficos individuais do painel geral identificados pela topologia; seletor de tecnologia por agente restaurado na interface web;
 
 Table: Cronologia sintética (detalhes nos *short-reports* semanais).
 
 Dois problemas relevantes foram resolvidos ao longo da construção da plataforma: a **perda de mensagens por concorrência temporal** (resolvida com a fila delimitada por `|||` nos dois lados) e o **gargalo do canal ocupado** em rajadas (resolvido com filas reais `cPacketQueue` no C++ e descoberta automática da identidade do nó via `getName()`).
 
-## Resultados experimentais nas três topologias
+# Resultados e Discussão
 
-Para caracterizar o funcionamento da ferramenta nas três topologias suportadas, foram executadas co-simulações de 20 passos (`SIM_STEPS=20`, `RANDOM_SEED=42`) combinando as cinco tecnologias de enlace (`Link_Wired`, `Link_5G`, `Link_4G`, `Link_2G` e `Link_Wireless`) distribuídas ciclicamente entre os enlaces. As Figuras 2, 3 e 4 apresentam os dashboards gerados automaticamente pelos módulos `plot_results_star.py`, `plot_results_malha.py` e `plot_results_anel.py`.
-
-![Dashboard da topologia Estrela (1 central + 20 periféricos = 21 agentes, 20 enlaces, 20 passos; 747 mensagens enviadas, 684 entregues e 63 descartadas).](figures/tscc/dashboard_estrela_n20.png){ width=96% }
-
-![Dashboard da topologia Malha Completa (5 agentes peers, 10 enlaces bidirecionais, 20 passos; 400 mensagens enviadas, 364 entregues e 36 descartadas).](figures/tscc/dashboard_malha_n5.png){ width=92% }
-
-![Dashboard da topologia Anel Bidirecional (5 agentes peers em ciclo fechado, 5 enlaces, 20 passos; 200 mensagens enviadas, 175 entregues e 25 descartadas).](figures/tscc/dashboard_anel_n5.png){ width=92% }
-
-A Tabela 5 detalha as métricas obtidas por tecnologia de enlace na topologia Estrela ($N=20$), e a Tabela 6 sintetiza os resultados globais das três topologias.
-
-| Rede | Latência média | Jitter médio | PDR (Taxa de entrega) | Amostras (pacotes entregues) |
-|---|---:|---:|---:|---:|
-| Cabeada | 20,1 ms | 0,0 µs | 100,0% | 156 |
-| Wireless | 23,9 ms | 659,9 µs | 96,5% | 136 |
-| 5G | 26,8 ms | 1.209,2 µs | 98,0% | 148 |
-| 4G | 48,2 ms | 8.952,7 µs | 94,6% | 139 |
-| 2G | 223,5 ms | 161.078,2 µs | 84,7% | 105 |
-| **Global (Estrela)** | **59,24 ms** (P95: 242,04 ms) | **26.939,10 µs** | **91,6%** | **684** (de 747 enviados) |
-
-Table: Desempenho por tecnologia de enlace na topologia Estrela ($N=20$, 20 passos, `RANDOM_SEED=42`).
-
-| Topologia | Agentes / Enlaces | Enviados | Recebidos | Descartados | PDR Global | Latência média (P95) | Jitter médio | Payload médio |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Estrela** ($N=20$) | 21 / 20 | 747 | 684 | 63 | 91,6% | 59,24 ms (242,04 ms) | 26.939,1 µs | 481,6 B |
-| **Malha** ($N=5$) | 5 / 10 | 400 | 364 | 36 | 91,0% | 66,79 ms (279,81 ms) | 27.923,4 µs | 299,8 B |
-| **Anel** ($N=5$) | 5 / 5 | 200 | 175 | 25 | 87,5% | 75,55 ms (280,35 ms) | 46.010,1 µs | 249,0 B |
-
-Table: Resultados consolidados nas três topologias suportadas (20 passos, `RANDOM_SEED=42`).
-
-## Discussão
-
-Os resultados da Tabela 5 confirmam a aderência do modelo implementado em `AgentNode.cc` e `Profiles.ned` às características físicas de cada tecnologia. A rede Cabeada apresenta latência média de 20,1 ms (1,0 ms base somado ao atraso de propagação espacial de $50\,\mu\text{s/m}$ no grid de $1000\times 1000\text{ m}$), jitter nulo (0,0 µs, dado que o atraso-base não excede 1,5 ms) e entrega integral (100,0% de PDR). Os enlaces Wireless e 5G operam com baixa latência (23,9 ms e 26,8 ms), jitter reduzido (0,66 ms a 1,21 ms) e PDR elevado (96,5% a 98,0%). Já o perfil 4G apresenta latência intermediária de 48,2 ms e jitter de 8,95 ms (PDR de 94,6%), enquanto o canal **2G** (250 kbps, atraso exponencial de 200 ms e PER de 15%) concentra a maior degradação da rede, com latência média de 223,5 ms, jitter de 161,1 ms e queda da taxa de entrega para 84,7%.
-
- Nas três topologias observa-se conservação exata entre pacotes enviados, recebidos e descartados ($684+63=747$ na estrela; $364+36=400$ na malha; $175+25=200$ no anel). Na topologia Estrela, o tráfego converge no agente central, que dispara 20 requisições por passo e recebe as confirmações `INFORM` dos periféricos cujas mensagens superam as perdas de enlace. Na Malha Completa ($N=5$), todos os agentes atuam como *peers* simétricos trocando mensagens ponto a ponto sobre os 10 enlaces físicos ($5\times 4\times 20 = 400$ envios). No Anel Bidirecional ($N=5$), a comunicação restrita aos dois vizinhos imediatos em ciclo fechado gera 200 transmissões distribuídas igualmente sobre os 5 enlaces.
-
-Cada passo do Mosaik corresponde a 1 s simulado, enquanto as latências típicas situam-se na escala de dezenas a centenas de milissegundos. Como os agentes recebem as mensagens no passo seguinte (`time_shifted=True`), as variações de latência e jitter são integralmente registradas na telemetria física do OMNeT++, enquanto o efeito direto sobre a dinâmica de decisão dos agentes PADE ocorre sobretudo por meio do descarte de pacotes.
-
+## Contribuição da plataforma IRIS para o projeto OpenTES
+- **Rede como variável experimental:** Os demais times do OpenTES (TSRE, TSDQ e TTESO) passam a ter um ambiente em que os algoritmos de mercado transativo podem ser avaliados sob uma perspectiva próxima da realidade, considerando latência, perda e roteamento. 
+- **Topologias no domínio elétrico:** A árvore radial e a híbrida em camadas reproduzem a estrutura de subestações, concentradores e medidores, com as tecnologias de comunicação.
+- **Escalabilidade/operação dinâmica:** A conteinerização e a interfaces de configuração tornam possível que outros pesquisadores apliquem a plataforma em trabalhos futuros e executem experimentos.
+- 
 # Conclusão
 
-A plataforma integra PADE, Mosaik e OMNeT++ em containers Docker sincronizados via ZeroMQ, modela latência, jitter, perda de pacotes por canal e por distância e filas finitas em tecnologias de enlace, suporta geração dinâmica e escalável das topologias estrela, malha completa e anel bidirecional, fornece telemetria detalhada em CSV e dashboards por tecnologia e topologia, e dispõe de interfaces de configuração via navegador (`menu-streamlit.py`) e terminal (`menu.py`), além de suíte de testes automatizados com `pytest`.
+A plataforma IRIS integra PADE, Mosaik e OMNeT++ em containers Docker sincronizados via ZeroMQ, modela latência, jitter, perda de pacotes por canal e por distância e filas finitas em tecnologias de enlace, suporta geração dinâmica e escalável das topologias estrela, malha completa e anel bidirecional, fornece telemetria detalhada em CSV e dashboards por tecnologia e topologia, e dispõe de interfaces de configuração via navegador (`menu-streamlit.py`) e terminal (`menu.py`), além de suíte de testes automatizados com `pytest`.
 
 Como próximos passos do projeto, destacam-se:
 
 1. **Execução de campanhas experimentais multi-semente** (variando `RANDOM_SEED`) para consolidação estatística dos resultados no artigo científico em elaboração.
 2. **Refinamento da resolução temporal (`time_resolution` sub-segundo) e implementação de fragmentação por MTU**, ampliando a sensibilidade da co-simulação a atrasos sub-segundo e payloads extensos.
-3. **Acoplamento da plataforma de comunicação aos módulos dos demais times do OpenTES** (TSRE, TSDQ e TTESO), permitindo avaliar algoritmos de mercado transativo e controle de redes elétricas sob condições realistas de comunicação.
+
 
 # Referências
 
