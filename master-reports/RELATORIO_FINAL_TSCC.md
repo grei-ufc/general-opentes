@@ -240,12 +240,53 @@ Table: Cronologia sintética (detalhes nos *short-reports* semanais).
 Dois problemas relevantes foram resolvidos ao longo da construção da plataforma: a **perda de mensagens por concorrência temporal** (resolvida com a fila delimitada por `|||` nos dois lados) e o **gargalo do canal ocupado** em rajadas (resolvido com filas reais `cPacketQueue` no C++ e descoberta automática da identidade do nó via `getName()`).
 
 # Resultados e Discussão
-
 ## Contribuição da plataforma IRIS para o projeto OpenTES
 - **Rede como variável experimental:** Os demais times do OpenTES (TSRE, TSDQ e TTESO) passam a ter um ambiente em que os algoritmos de mercado transativo podem ser avaliados sob uma perspectiva próxima da realidade, considerando latência, perda e roteamento. 
 - **Topologias no domínio elétrico:** A árvore radial e a híbrida em camadas reproduzem a estrutura de subestações, concentradores e medidores, com as tecnologias de comunicação.
 - **Escalabilidade/operação dinâmica:** A conteinerização e a interfaces de configuração tornam possível que outros pesquisadores apliquem a plataforma em trabalhos futuros e executem experimentos.
-- 
+
+## Validação com experimentos e resultados
+No intuito de demonstrar a abrangência e a fidelidade da plataforma IRIS, foram realizados 4 experimentos, com todas as tecnologias de enlace modeladas para a plataforma.
+**1 Topologia Estrela** Nó central realizando broad cast para os periféricos;
+**2 Topologia Anel Bidirecional** N agentes em um ciclo fechado cada um comunicando-se com seus vizinhos
+**3 Topologia Árvore Radial** Hierarquia estrutural, raiz, subestações, concentradores e por fim medidores.
+**4 Topologia híbrida** Centro de controle ligado às subestações, as subestações conectadas aos concentradores e estes aos medidores, com conexões híbridas.
+
+As figuras reproduzem então os painéis gerados pela ferramenta ao término de cada co-simulação.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=1\linewidth]{figures/tscc/visaogeral-arvore.svg}
+\caption{Visão geral da topologia Árvore Radial, 3.202 mensagens injetadas, 2.404 pacotes encaminhados por roteamento, PDR 89.5% e latência média 102.5ms}
+\label{fig:topologia-arvore}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=1\linewidth]{figures/tscc/painelgeral-anel.svg}
+\caption{Visão geral da topologia Anel, 3.202 mensagens injetadas, 2.404 pacotes encaminhados por roteamento, PDR 89,5% e latência média 102,5ms}
+\label{fig:topologia-anel}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=1\linewidth]{figures/tscc/visaogeral-hibrida.svg}
+\caption{Visão geral da topologia Híbrida, 3.800 mensagens injetadas, PDR 96.3% e latência média 62.08ms}
+\label{fig:topologia-hibrida}
+\end{figure}
+
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=1\linewidth]{figures/tscc/painelgeral-estrela.svg}
+\caption{Visão geral da topologia Híbrida, 17.842 mensagens injetadas, PDR 92.4% e latência média 108.55ms}
+\label{fig:topologia-estrela}
+\end{figure}
+
+As figuras suportam as prospecções do time de Comunicação e Co-simulação para o projeto OpenTes. Uma vez que, os resultados demonstram a fidelidade dos parâmetros nos perfis de canal definidos no `profiles.ned`, com precisão nos indicadores de rede medidos. Além das perdas intrínsecas ao meio físico, nota-se também o transbordamento de buffer como um mecanismo de descarte independente do PER do canal, a título de exemplificação, na topologia Anel, o enlace cabeado registra PDR de 91.9%, mesmo que possua PER nativo nulo e atraso inferior ao limiar de ativação do jitter, e esse comportamento é explicado pela fila finita implementada, uma vez que quando múltiplos pacotes são injetados em um passo discreto para uma mesma porta de saída, os pacotes excedentes ao limite são descartados na origem, sob a perspectiva de um tráfego bidirecional como na Anel, nós com maior número de vizinhos ativos esgotam a capacidade fa fila, o que evidencia que a plataforma IRIS simula fenômenos de congestionamento local, o que frequentemente é omitido em modelos de comunicação ideal. 
+Destarte, a análise comparativa entre as quatro topologias evidencia também o impacto da estrutura da arquitetura sobre o volume de tráfego, a latência e o jitter. A topologia estrela, por sua vez, gera o maior volume absoluto de mensagens e o maior percentil de latência, sendo um reflexo da concentração de tráfego em um nó central, em contrapartida a topologia anel, cuja a comunicação como anteriormente mencionada é direcionada à vizinhança imediata, entrega o melhor PDR global e a menor latência média, o que é justificado pela restrição de conectividade a qual mitiga a sobrecarga por nó. Já as arquiteturas hierárquicas, como a árvore e a híbrida, apresentam latências médias próximas entre si, apesar de divergirem em outras métricas, como P95, devido os distintos graus de heterogeneidade dos dados dos canais em cada nível.
+O funcionamento do roteamento multi-salto por busca em largura (BFS), corrobora pelas métricas de encaminhamento observadas nas redes com estruturação hierárquica. Desse modo, a topologia Árvore, entregou ao final dessa co-simulação o registro de 2.404 pacotes encaminhados correspondendo a uma razão de 0.75 encaminhamentos por mensagem injetada, um valor consistente com trajetos de 2 a 3 saltos entre os medidores e o nó raiz, com isso, a mensuração do tráfego de trânsito, que é inexistente em ferramentos com canais de comunicação ideais, fornece subsídios essenciais para o dimensionamento de buffers e largura de banda em infraestruturas de medição reais.
+
 # Conclusão
 O presente artigo apresentou a plataforma IRIS, desenvolvida pelo time de comunicação e co-simulação do projeto OpenTes. A plataforma atua como um arcabouço de co-simulação reproduzível e que integra agentes PADE, o simulador de eventos discretos OMNeT++ e o orquestrador Mosaik, conectados por sockets ZeroMQ em trÊs containers Docker. A contribuição técnica central da IRIS é a comunicação real, com o adicional para usabilidade de reprodutibilidade e extensibilidade da plataforma a integração de interface web (Streamlit) e CLI (`menu.py`).
 Os quatro estudos de caso experimentais validam o arcabouço em diversos aspectos. Nas topologias planas - Anel e Estrela -, os resultados confirmam a correspondência direta entre os parâmetros dos canais definidos e os indicadores de telemetria como jitter nulo para conexões cabeadas e distribuição truncnormal para wireless, com o diferencial da demonstração de que o buffer overflow pode acontecer ainda em enlaces cabeados, quando o tráfego é bursty, o que em simulação com comunicação ideal torna-se um fenômeno invisível, mas devido ao limite de fila de pacotes na plataforma IRIS é possível a interpretação do fenômeno.
